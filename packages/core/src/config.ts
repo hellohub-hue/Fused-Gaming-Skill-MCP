@@ -14,13 +14,13 @@ const DEFAULT_CONFIG: FusedGamingConfig = {
     transport: "stdio",
   },
   skills: {
-    enabled: [
+    enabled: ["mcp-builder"],
+    disabled: [
       "algorithmic-art",
       "ascii-mockup",
       "canvas-design",
       "frontend-design",
       "theme-factory",
-      "mcp-builder",
       "pre-deploy-validator",
       "skill-creator",
       "web-artifacts-builder",
@@ -29,7 +29,6 @@ const DEFAULT_CONFIG: FusedGamingConfig = {
       "doc-coauthoring",
       "internal-comms",
     ],
-    disabled: [],
     custom: [],
   },
   auth: {
