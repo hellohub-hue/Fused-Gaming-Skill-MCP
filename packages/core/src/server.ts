@@ -5,13 +5,21 @@
 
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { ListToolsRequestSchema, CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { SkillRegistry } from "./skill-registry.js";
 import { loadConfig } from "./config.js";
 import type { Skill } from "./types.js";
 
+interface ToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema: unknown;
+}
+
 class FusedGamingMCPServer {
   private server: Server;
   private registry: SkillRegistry;
+  private _tools: ToolDefinition[] = [];
 
   constructor() {
     this.server = new Server(
@@ -20,7 +28,9 @@ class FusedGamingMCPServer {
         version: "1.0.0",
       },
       {
-        capabilities: {},
+        capabilities: {
+          tools: {},
+        },
       }
     );
     this.registry = new SkillRegistry();
@@ -43,57 +53,75 @@ class FusedGamingMCPServer {
     for (const skillName of skillsToLoad) {
       const skill = await this.registry.loadSkill(skillName, config.auth);
       if (skill) {
-        this.registerSkillTools(skill);
+        this.collectSkillTools(skill);
       }
     }
 
+    // Register tool listing handler (MCP SDK v1.x API)
+    this.server.setRequestHandler(ListToolsRequestSchema, async () => {
+      return { tools: this._tools };
+    });
+
+    // Register tool call handler (MCP SDK v1.x API)
+    this.server.setRequestHandler(CallToolRequestSchema, async (request) => {
+      const toolName = request.params.name;
+      const args = request.params.arguments ?? {};
+
+      // Find and invoke the tool handler
+      for (const skill of this.registry.skills.values()) {
+        if (skill.tools) {
+          const tool = skill.tools.find(t => t.name === toolName);
+          if (tool) {
+            try {
+              const result = await tool.handler(args);
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text:
+                      typeof result === "string" ? result : JSON.stringify(result),
+                  },
+                ],
+              };
+            } catch (error) {
+              const err = error instanceof Error ? error.message : String(error);
+              return {
+                content: [
+                  {
+                    type: "text",
+                    text: `Error: ${err}`,
+                  },
+                ],
+                isError: true,
+              };
+            }
+          }
+        }
+      }
+
+      throw new Error(`Unknown tool: ${toolName}`);
+    });
+
     console.log(
-      `[FusedGamingMCP] ✓ Server initialized with ${this.registry.listSkills().length} skill(s)`
+      `[FusedGamingMCP] ✓ Server initialized with ${this.registry.listSkills().length} skill(s), ${this._tools.length} tool(s)`
     );
   }
 
-  private registerSkillTools(skill: Skill): void {
+  private collectSkillTools(skill: Skill): void {
     if (!skill.tools || skill.tools.length === 0) {
       console.warn(`[FusedGamingMCP] Skill '${skill.name}' has no tools`);
       return;
     }
 
     for (const tool of skill.tools) {
-      this.server.setRequestHandler(
-        {
-          name: tool.name,
-          description: tool.description,
-          inputSchema: tool.inputSchema,
-        } as any, // eslint-disable-line @typescript-eslint/no-explicit-any
-        async (input: Record<string, unknown>) => {
-          try {
-            const result = await tool.handler(input);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text:
-                    typeof result === "string" ? result : JSON.stringify(result),
-                },
-              ],
-            };
-          } catch (error) {
-            const err = error instanceof Error ? error.message : String(error);
-            return {
-              content: [
-                {
-                  type: "text",
-                  text: `Error: ${err}`,
-                },
-              ],
-              isError: true,
-            };
-          }
-        }
-      );
+      this._tools.push({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: tool.inputSchema,
+      });
     }
 
-    console.log(`[FusedGamingMCP] Registered ${skill.tools.length} tool(s) from '${skill.name}'`);
+    console.log(`[FusedGamingMCP] Collected ${skill.tools.length} tool(s) from '${skill.name}'`);
   }
 
   async run(): Promise<void> {
